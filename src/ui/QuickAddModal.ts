@@ -3,7 +3,18 @@ import { App, Menu, Modal, Notice, setIcon } from "obsidian";
 import type { AddTaskArgs, Label, Project } from "../api";
 import type { TodoistService } from "../services/TodoistService";
 import type { TodoistPluginSettings } from "../types";
+import {
+  formatDateShorthandLabel,
+  formatLocalDate,
+  parseDateShorthand,
+  type ParsedDateShorthand,
+} from "./DateShorthand";
 import { MatchingTasksModal } from "./MatchingTasksModal";
+
+interface ActiveDateShorthand extends ParsedDateShorthand {
+  ownsDate: boolean;
+  previousDueDate: string;
+}
 
 export class QuickAddModal extends Modal {
   private taskTitle = "";
@@ -16,6 +27,7 @@ export class QuickAddModal extends Modal {
   private isSubmitting = false;
   private submitButton: HTMLButtonElement | null = null;
   private popoverCleanups = new Set<() => void>();
+  private dateShorthand: ActiveDateShorthand | null = null;
 
   private service: TodoistService;
   private initialUrl: string;
@@ -83,8 +95,12 @@ export class QuickAddModal extends Modal {
     titleInput.placeholder = "Task name";
     titleInput.value = this.taskTitle;
     titleInput.rows = 1;
+    const shorthandChip = nameGroup.createDiv("date-shorthand-chip");
+    shorthandChip.setAttribute("aria-live", "polite");
+    this.updateDateShorthand(shorthandChip);
     titleInput.addEventListener("input", (e) => {
       this.taskTitle = (e.target as HTMLTextAreaElement).value;
+      this.updateDateShorthand(shorthandChip, dateLabelSpan);
       this.autoResizeTextarea(titleInput);
     });
 
@@ -229,7 +245,10 @@ export class QuickAddModal extends Modal {
     checkBtn.setCssStyles({ marginRight: "auto" }); // Push it to the left side if possible, or just space it
     checkBtn.addEventListener("click", () => {
       void (async () => {
-        if (!this.taskTitle.trim()) {
+        const parsedShorthand = parseDateShorthand(this.taskTitle);
+        const taskContent =
+          parsedShorthand?.cleanTitle ?? this.taskTitle.trim();
+        if (!taskContent) {
           new Notice("Task title is empty");
           return;
         }
@@ -246,13 +265,13 @@ export class QuickAddModal extends Modal {
           }
         }
 
-        new Notice(`Searching Todoist for: "${this.taskTitle}"...`);
+        new Notice(`Searching Todoist for: "${taskContent}"...`);
         checkBtn.disabled = true;
         checkBtn.textContent = "Checking...";
 
         try {
           const matchingTasks = await this.service.findMatchingTasks(
-            this.taskTitle,
+            taskContent,
             filenameForCheck,
           );
           if (matchingTasks.length > 0) {
@@ -304,6 +323,85 @@ export class QuickAddModal extends Modal {
   private autoResizeTextarea(textarea: HTMLTextAreaElement) {
     textarea.setCssStyles({ height: "auto" });
     textarea.setCssStyles({ height: textarea.scrollHeight + "px" });
+  }
+
+  private updateDateShorthand(chip: HTMLElement, dateLabel?: HTMLElement) {
+    const parsed = parseDateShorthand(this.taskTitle);
+    if (!parsed) {
+      if (this.dateShorthand?.ownsDate) {
+        this.dueDate = this.dateShorthand.previousDueDate;
+      }
+      this.dateShorthand = null;
+      chip.textContent = "";
+      chip.hidden = true;
+      this.updateDateLabel(dateLabel);
+      return;
+    }
+
+    const shorthandChanged = parsed.token !== this.dateShorthand?.token;
+    if (!this.dateShorthand) {
+      this.dateShorthand = {
+        ...parsed,
+        ownsDate: true,
+        previousDueDate: this.dueDate,
+      };
+      this.dueDate = parsed.dueDate;
+    } else if (shorthandChanged) {
+      const previousDueDate = this.dateShorthand.ownsDate
+        ? this.dateShorthand.previousDueDate
+        : this.dueDate;
+      this.dateShorthand = {
+        ...parsed,
+        ownsDate: true,
+        previousDueDate,
+      };
+      this.dueDate = parsed.dueDate;
+    } else {
+      this.dateShorthand = { ...this.dateShorthand, ...parsed };
+    }
+
+    chip.hidden = false;
+    chip.textContent = formatDateShorthandLabel(parsed);
+    chip.classList.toggle("is-overridden", !this.dateShorthand.ownsDate);
+    this.updateDateLabel(dateLabel);
+  }
+
+  private updateDateLabel(dateLabel?: HTMLElement) {
+    if (!dateLabel) return;
+    dateLabel.textContent = this.dueDate
+      ? this.dueDate.charAt(0).toUpperCase() + this.dueDate.slice(1)
+      : "No date";
+  }
+
+  private applyManualDueDate(
+    dueDate: string,
+    displayText: string,
+    dateLabel: HTMLElement,
+  ) {
+    this.dueDate = dueDate;
+    dateLabel.textContent = displayText;
+    if (this.dateShorthand) {
+      this.dateShorthand.ownsDate = false;
+      this.contentEl
+        .querySelector(".date-shorthand-chip")
+        ?.classList.add("is-overridden");
+    }
+  }
+
+  private selectedCalendarDate(today: Date): string | null {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(this.dueDate)) return this.dueDate;
+
+    const selected = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate(),
+    );
+    if (this.dueDate === "tomorrow") selected.setDate(selected.getDate() + 1);
+    else if (this.dueDate === "next week")
+      selected.setDate(selected.getDate() + 7);
+    else if (this.dueDate !== "today") return null;
+
+    return formatLocalDate(selected);
   }
 
   private isMobileDocument(ownerDocument: Document) {
@@ -497,8 +595,7 @@ export class QuickAddModal extends Modal {
       label.createSpan().textContent = text;
       item.createDiv("date-suggestion-day").textContent = dayText;
       item.addEventListener("click", () => {
-        this.dueDate = val;
-        btn.querySelector(".date-label")!.textContent = text;
+        this.applyManualDueDate(val, text, btn.querySelector(".date-label")!);
         popover.remove();
       });
     };
@@ -552,6 +649,8 @@ export class QuickAddModal extends Modal {
     const renderCalendar = (monthDate: Date) => {
       grid.empty();
       monthLabel.textContent = `${monthNames[monthDate.getMonth()]} ${monthDate.getFullYear()}`;
+      const todayDate = formatLocalDate(today);
+      const selectedDate = this.selectedCalendarDate(today);
 
       ["S", "M", "T", "W", "T", "F", "S"].forEach((d) => {
         const dayHeader = grid.createDiv("calendar-day-header");
@@ -579,6 +678,16 @@ export class QuickAddModal extends Modal {
       for (let i = 1; i <= totalDays; i++) {
         const cell = grid.createDiv("calendar-cell");
         cell.textContent = i.toString();
+        const cellDate = formatLocalDate(
+          new Date(monthDate.getFullYear(), monthDate.getMonth(), i),
+        );
+        if (cellDate === todayDate) {
+          cell.setAttribute("data-today", "true");
+          cell.setAttribute("aria-label", "Today");
+        }
+        if (cellDate === selectedDate) {
+          cell.setAttribute("data-selected", "true");
+        }
 
         cell.addEventListener("click", () => {
           const selDate = new Date(
@@ -586,8 +695,12 @@ export class QuickAddModal extends Modal {
             monthDate.getMonth(),
             i,
           );
-          this.dueDate = `${selDate.getFullYear()}-${String(selDate.getMonth() + 1).padStart(2, "0")}-${String(selDate.getDate()).padStart(2, "0")}`;
-          btn.querySelector(".date-label")!.textContent = this.dueDate;
+          const dueDate = `${selDate.getFullYear()}-${String(selDate.getMonth() + 1).padStart(2, "0")}-${String(selDate.getDate()).padStart(2, "0")}`;
+          this.applyManualDueDate(
+            dueDate,
+            dueDate,
+            btn.querySelector(".date-label")!,
+          );
           popover.remove();
         });
       }
@@ -653,7 +766,9 @@ export class QuickAddModal extends Modal {
   }
 
   private async submitTask() {
-    if (!this.taskTitle.trim()) {
+    const parsedShorthand = parseDateShorthand(this.taskTitle);
+    const taskContent = parsedShorthand?.cleanTitle ?? this.taskTitle.trim();
+    if (!taskContent) {
       new Notice("Task title cannot be empty");
       return;
     }
@@ -671,7 +786,7 @@ export class QuickAddModal extends Modal {
     }
 
     const args: AddTaskArgs = {
-      content: this.taskTitle,
+      content: taskContent,
       description: finalDesc,
       priority: this.priority,
       due_string: this.dueDate
@@ -692,7 +807,7 @@ export class QuickAddModal extends Modal {
     try {
       new Notice("Adding task...");
       await this.service.addTask(args);
-      new Notice(`Successfully added: "${this.taskTitle}"`);
+      new Notice(`Successfully added: "${taskContent}"`);
       this.close();
     } catch {
       new Notice("Failed to add task. Check your connection and token.");

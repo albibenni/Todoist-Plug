@@ -63,6 +63,148 @@ const settings = {
 };
 
 describe("QuickAddModal", () => {
+  it("previews prefilled shorthand and submits a clean title with its due date", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 9, 21, 12));
+    const service = {
+      getLabels: vi.fn().mockResolvedValue([]),
+      getProjects: vi.fn().mockResolvedValue([]),
+      addTask: vi.fn().mockResolvedValue({}),
+    };
+
+    try {
+      const modal = new QuickAddModal(
+        {} as never,
+        service as never,
+        settings,
+        "Submit report 2d",
+      );
+      modal.onOpen();
+
+      expect(
+        modal.contentEl.querySelector(".date-shorthand-chip")?.textContent,
+      ).toBe("2d → Oct 23, 2026");
+      expect(modal.contentEl.querySelector(".date-label")?.textContent).toBe(
+        "2026-10-23",
+      );
+
+      await (
+        modal as unknown as { submitTask: () => Promise<void> }
+      ).submitTask();
+
+      expect(service.addTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: "Submit report",
+          due_string: "2026-10-23",
+        }),
+      );
+      modal.onClose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses the latest date action and restores the last manual date when shorthand is removed", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 9, 21, 12));
+    const service = {
+      getLabels: vi.fn().mockResolvedValue([]),
+      getProjects: vi.fn().mockResolvedValue([]),
+    };
+
+    try {
+      const modal = new QuickAddModal(
+        {} as never,
+        service as never,
+        settings,
+        "Plan trip 2d",
+      );
+      modal.onOpen();
+      const titleInput = modal.contentEl.querySelector<HTMLTextAreaElement>(
+        ".task-name textarea",
+      )!;
+      const dateButton = modal.contentEl.querySelector<HTMLButtonElement>(
+        ".task-creation-selectors button",
+      )!;
+
+      dateButton.click();
+      const day30 = [...document.body.querySelectorAll(".calendar-cell")].find(
+        (cell) => cell.textContent === "30",
+      ) as HTMLElement;
+      day30.click();
+
+      expect(modal.contentEl.querySelector(".date-label")?.textContent).toBe(
+        "2026-10-30",
+      );
+      expect(
+        modal.contentEl
+          .querySelector(".date-shorthand-chip")
+          ?.classList.contains("is-overridden"),
+      ).toBe(true);
+
+      titleInput.value = "Plan trip 3d";
+      titleInput.dispatchEvent(new Event("input"));
+      expect(modal.contentEl.querySelector(".date-label")?.textContent).toBe(
+        "2026-10-24",
+      );
+
+      titleInput.value = "Plan trip";
+      titleInput.dispatchEvent(new Event("input"));
+      expect(modal.contentEl.querySelector(".date-label")?.textContent).toBe(
+        "2026-10-30",
+      );
+      expect(
+        modal.contentEl.querySelector<HTMLElement>(".date-shorthand-chip")
+          ?.hidden,
+      ).toBe(true);
+      modal.onClose();
+    } finally {
+      document.body.querySelectorAll(".task-date-menu").forEach((el) => {
+        el.remove();
+      });
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks today separately from the selected due date in the calendar", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 9, 21, 12));
+    const service = {
+      getLabels: vi.fn().mockResolvedValue([]),
+      getProjects: vi.fn().mockResolvedValue([]),
+    };
+
+    try {
+      const modal = new QuickAddModal(
+        {} as never,
+        service as never,
+        settings,
+        "Submit report 2d",
+      );
+      modal.onOpen();
+      modal.contentEl
+        .querySelector<HTMLButtonElement>(".task-creation-selectors button")!
+        .click();
+
+      const day21 = [...document.body.querySelectorAll(".calendar-cell")].find(
+        (cell) => cell.textContent === "21",
+      );
+      const day23 = [...document.body.querySelectorAll(".calendar-cell")].find(
+        (cell) => cell.textContent === "23",
+      );
+
+      expect(day21?.getAttribute("data-today")).toBe("true");
+      expect(day21?.hasAttribute("data-selected")).toBe(false);
+      expect(day23?.getAttribute("data-selected")).toBe("true");
+      modal.onClose();
+    } finally {
+      document.body.querySelectorAll(".task-date-menu").forEach((el) => {
+        el.remove();
+      });
+      vi.useRealTimers();
+    }
+  });
+
   it("does not open the virtual keyboard when the project picker opens on mobile", () => {
     vi.useFakeTimers();
     document.body.classList.add("is-mobile");
