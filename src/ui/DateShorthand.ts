@@ -31,14 +31,29 @@ export function parseDateShorthand(
   title: string,
   today: Date = new Date(),
 ): ParsedDateShorthand | null {
-  const match = title.match(/(?:^|\s)([1-9]\d*)([dDwWmM])\s*$/);
+  const match = title.match(
+    /(?:^|\s)((?:[1-9]\d*[dwm])|to(?:d(?:ay)?|m(?:orrow)?))\s*$/i,
+  );
   if (!match || match.index === undefined) return null;
 
-  const amount = Number(match[1]);
+  const token = match[1]!;
+  const due = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+
+  if (/^to(?:d(?:ay)?|m(?:orrow)?)$/i.test(token)) {
+    if (/^tom/i.test(token)) due.setDate(due.getDate() + 1);
+
+    return {
+      cleanTitle: title.slice(0, match.index).trimEnd(),
+      dueDate: formatLocalDate(due),
+      token,
+    };
+  }
+
+  const numericToken = token.match(/^([1-9]\d*)([dwm])$/i)!;
+  const amount = Number(numericToken[1]);
   if (!Number.isSafeInteger(amount)) return null;
 
-  const due = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const unit = match[2]!.toLowerCase();
+  const unit = numericToken[2]!.toLowerCase();
   if (unit === "m") {
     const targetMonthStart = new Date(
       due.getFullYear(),
@@ -70,7 +85,7 @@ export function parseDateShorthand(
   return {
     cleanTitle: title.slice(0, match.index).trimEnd(),
     dueDate: formatLocalDate(due),
-    token: `${match[1]}${match[2]}`,
+    token,
   };
 }
 

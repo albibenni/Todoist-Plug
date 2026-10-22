@@ -13,6 +13,29 @@ describe("parseDateShorthand", () => {
     });
   });
 
+  it.each(["tod", "today", "TOD", "ToDaY"])("parses %s as today", (token) => {
+    expect(
+      parseDateShorthand(`Review agenda ${token}`, new Date(2026, 9, 21)),
+    ).toEqual({
+      cleanTitle: "Review agenda",
+      dueDate: "2026-10-21",
+      token,
+    });
+  });
+
+  it.each(["tom", "tomorrow", "TOM", "ToMoRrOw"])(
+    "parses %s as tomorrow",
+    (token) => {
+      expect(
+        parseDateShorthand(`Call supplier ${token}`, new Date(2026, 9, 21)),
+      ).toEqual({
+        cleanTitle: "Call supplier",
+        dueDate: "2026-10-22",
+        token,
+      });
+    },
+  );
+
   it("supports weeks and clamps month additions to the target month's last day", () => {
     expect(
       parseDateShorthand("Plan sprint 2W", new Date(2026, 9, 21)),
