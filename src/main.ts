@@ -81,8 +81,13 @@ export default class TodoistPlugin extends Plugin {
       name: "Verify Todoist connection",
       callback: async () => {
         if (!this.api) {
+          await this.initTodoistClient();
+        }
+        if (!this.api) {
           new Notice(
-            "Todoist API token is not set. Please update your settings.",
+            this.settings.oauthAccessTokenSecret || this.settings.apiToken
+              ? "Saved Todoist credentials are unavailable or could not be refreshed. Check Obsidian Keychain and your connection, then verify again."
+              : "Todoist API token is not set. Please update your settings.",
           );
           return;
         }
